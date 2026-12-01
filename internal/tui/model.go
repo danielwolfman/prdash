@@ -14,6 +14,8 @@ import (
 
 type Model struct {
 	dashboard  Dashboard
+	visible    []visibleRow
+	search     searchState
 	cursor     int
 	jobCursor  map[int]int
 	offset     int
@@ -80,7 +82,7 @@ func New(dashboard Dashboard) Model {
 		loadText = "loaded"
 	}
 	dashboard.Rows = groupRows(dashboard.Rows)
-	return Model{
+	m := Model{
 		dashboard: dashboard,
 		width:     120,
 		height:    36,
@@ -94,6 +96,8 @@ func New(dashboard Dashboard) Model {
 		loading:   loading,
 		loadText:  loadText,
 	}
+	m.updateVisibleRows()
+	return m
 }
 
 func (m Model) Init() tea.Cmd {
@@ -121,8 +125,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirm != nil {
 			return m.updateConfirmation(msg)
 		}
+		if m.search.editing {
+			return m.updateSearch(msg)
+		}
+		if msg.Type == tea.KeyRunes && !msg.Alt && !msg.Paste && len(msg.Runes) > 0 && msg.Runes[0] == '/' {
+			m.search.editing = true
+			m.search.previous = m.search.query
+			msg.Runes = msg.Runes[1:]
+			return m.updateSearch(msg)
+		}
 		switch msg.String() {
-		case "q", "ctrl+c", "esc":
+		case "esc":
+			if m.search.query == "" {
+				return m, tea.Quit
+			}
+			m.setSearchQuery("")
+		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "j", "down":
 			m.moveSelection(1)
@@ -131,20 +149,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.moveSelection(-1)
 			m.keepCursorVisible()
 		case "enter", " ":
-			if len(m.dashboard.Rows) > 0 {
+			if len(m.visible) > 0 {
 				m.expanded[m.cursor] = !m.expanded[m.cursor]
 				m.normalizeJobCursor()
 			}
 		case "home":
-			m.cursor = 0
-			m.jobCursor[m.cursor] = -1
-			m.keepCursorVisible()
-		case "end":
-			if len(m.dashboard.Rows) > 0 {
-				m.cursor = len(m.dashboard.Rows) - 1
-				m.jobCursor[m.cursor] = -1
+			if len(m.visible) > 0 {
+				m.setSelection(m.visible[0].index, -1)
+				m.keepCursorVisible()
 			}
-			m.keepCursorVisible()
+		case "end":
+			if len(m.visible) > 0 {
+				m.setSelection(m.visible[len(m.visible)-1].index, -1)
+				m.keepCursorVisible()
+			}
 		case "o":
 			cmd := m.openSelection()
 			return m, cmd
@@ -212,6 +230,8 @@ func (m Model) View() string {
 			rows = []string{m.loadingLine()}
 		} else if m.loadError != "" {
 			rows = []string{m.styles.error.Render("load failed: " + m.loadError)}
+		} else if strings.TrimSpace(m.search.query) != "" {
+			rows = []string{m.styles.muted.Render("No PRs match the search.")}
 		} else {
 			rows = []string{m.styles.muted.Render("No open monitored PRs found.")}
 		}
@@ -242,6 +262,9 @@ func (m Model) header() string {
 	if m.dashboard.TotalDiscovered > 0 {
 		loaded = fmt.Sprintf("%d/%d PRs", len(m.dashboard.Rows), m.dashboard.TotalDiscovered)
 	}
+	if strings.TrimSpace(m.search.query) != "" {
+		loaded += fmt.Sprintf(" · %d match", len(m.visible))
+	}
 	state := "live loading"
 	if !m.loading {
 		state = "live"
@@ -260,6 +283,9 @@ func (m Model) header() string {
 }
 
 func (m Model) footer() string {
+	if m.search.editing {
+		return m.searchFooter()
+	}
 	mode := "unicode"
 	if m.symbols.ascii {
 		mode = "ascii"
@@ -276,7 +302,11 @@ func (m Model) footer() string {
 	if m.actionText != "" {
 		action += " · " + m.actionText
 	}
-	prefix := fmt.Sprintf(" ↑/↓ j/k move · enter expand · o open · %s · q quit · symbols %s · ", action, mode)
+	search := "/ search"
+	if m.search.query != "" {
+		search = "/" + fitPlain(m.search.query, max(1, m.width/5)) + " · Esc clear"
+	}
+	prefix := fmt.Sprintf(" %s · ↑/↓ j/k move · enter expand · o open · %s · q quit · symbols %s · ", search, action, mode)
 	text := prefix + renderedStatus + " "
 	if m.loadError != "" {
 		maxStatusWidth := max(1, m.width-lipgloss.Width(prefix)-1)
@@ -312,8 +342,11 @@ func (m Model) loadingLine() string {
 func (m Model) renderRows(maxLines int) []string {
 	var lines []string
 	skipped := 0
-	for idx := 0; idx < len(m.dashboard.Rows) && len(lines) < maxLines; idx++ {
-		rowLines := m.renderRow(idx, m.dashboard.Rows[idx])
+	for _, visible := range m.visible {
+		if len(lines) >= maxLines {
+			break
+		}
+		rowLines := m.renderVisibleRow(visible)
 		if skipped+len(rowLines) <= m.offset {
 			skipped += len(rowLines)
 			continue
@@ -330,6 +363,12 @@ func (m Model) renderRows(maxLines int) []string {
 		}
 	}
 	return lines
+}
+
+func (m Model) renderVisibleRow(visible visibleRow) []string {
+	row := m.dashboard.Rows[visible.index]
+	row.group = visible.group
+	return m.renderRow(visible.index, row)
 }
 
 func (m Model) renderRow(index int, row Row) []string {
@@ -660,7 +699,7 @@ func (m *Model) planRerunFailedJobs() {
 		m.actionText = "rerun already in progress"
 		return
 	}
-	if len(m.dashboard.Rows) == 0 {
+	if len(m.visible) == 0 {
 		m.actionText = "no PR selected"
 		return
 	}
@@ -814,6 +853,9 @@ func (m *Model) applyLoadEvent(event LoadEvent) {
 		if m.loadError == "" {
 			m.loadText = fmt.Sprintf("loaded %d PRs", len(m.dashboard.Rows))
 		}
+	}
+	if event.ReplaceRows || event.Row != nil {
+		m.updateVisibleRows()
 	}
 	m.keepCursorVisible()
 }
@@ -986,8 +1028,10 @@ func (m Model) currentSelection() (selection, bool) {
 func (m Model) selectableItems() []selection {
 	var items []selection
 	line := 0
-	for rowIdx, row := range m.dashboard.Rows {
-		rowLines := m.renderRow(rowIdx, row)
+	for _, visible := range m.visible {
+		rowIdx := visible.index
+		row := m.dashboard.Rows[rowIdx]
+		rowLines := m.renderVisibleRow(visible)
 		items = append(items, selection{
 			Kind:  selectionPR,
 			Row:   rowIdx,
@@ -1012,21 +1056,13 @@ func (m Model) selectableItems() []selection {
 }
 
 func (m *Model) keepCursorVisible() {
-	if len(m.dashboard.Rows) == 0 {
-		m.cursor = 0
+	if len(m.visible) == 0 {
 		m.offset = 0
 		return
 	}
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	if m.cursor >= len(m.dashboard.Rows) {
-		m.cursor = max(0, len(m.dashboard.Rows)-1)
-	}
 	m.normalizeJobCursor()
 	bodyLines := max(1, m.height-4)
-	start := m.rowStartLine(m.cursor)
-	end := start + len(m.renderRow(m.cursor, m.dashboard.Rows[m.cursor]))
+	start, end := m.selectedRowLines()
 	if selected, ok := m.currentSelection(); ok && selected.Kind == selectionJob {
 		start = selected.Line
 		end = selected.Line + 1
@@ -1047,7 +1083,7 @@ func (m *Model) keepCursorVisible() {
 }
 
 func (m *Model) focusApproximateRow(y int) {
-	if y <= 0 || len(m.dashboard.Rows) == 0 {
+	if y <= 0 || len(m.visible) == 0 {
 		return
 	}
 	targetLine := m.offset + y - 1
@@ -1066,7 +1102,7 @@ func (m *Model) focusApproximateRow(y int) {
 }
 
 func (m *Model) scrollDown() {
-	if len(m.dashboard.Rows) == 0 {
+	if len(m.visible) == 0 {
 		return
 	}
 	bodyLines := max(1, m.height-4)
@@ -1076,7 +1112,7 @@ func (m *Model) scrollDown() {
 }
 
 func (m *Model) scrollUp() {
-	if len(m.dashboard.Rows) == 0 {
+	if len(m.visible) == 0 {
 		return
 	}
 	m.offset = max(0, m.offset-3)
@@ -1097,18 +1133,22 @@ func (m *Model) focusLine(targetLine int) {
 	}
 }
 
-func (m Model) rowStartLine(row int) int {
+func (m Model) selectedRowLines() (int, int) {
 	line := 0
-	for idx := 0; idx < row && idx < len(m.dashboard.Rows); idx++ {
-		line += len(m.renderRow(idx, m.dashboard.Rows[idx]))
+	for _, visible := range m.visible {
+		end := line + len(m.renderVisibleRow(visible))
+		if visible.index == m.cursor {
+			return line, end
+		}
+		line = end
 	}
-	return line
+	return 0, 0
 }
 
 func (m Model) totalRenderedLines() int {
 	total := 0
-	for idx := range m.dashboard.Rows {
-		total += len(m.renderRow(idx, m.dashboard.Rows[idx]))
+	for _, visible := range m.visible {
+		total += len(m.renderVisibleRow(visible))
 	}
 	return total
 }

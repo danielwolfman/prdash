@@ -49,6 +49,8 @@ Debug logs are enabled by default and write to the user cache directory unless `
 
 Configured authors are searched across included owners by default. Pass one or more `owner/repo` arguments to `prdash config include-author` to restrict that author to specific repositories.
 
+In the dashboard, press `/` and type to filter PRs by title, repository, number, or branch. Search is case-insensitive. Press `Enter` to keep the filter, or `Esc` to cancel editing. Press `Esc` again from the list to clear an active filter.
+
 ## Headless Watch Mode
 
 Run `prdash watch` to monitor PRs and dispatch configured hooks without opening the terminal UI. It uses the same filters, adaptive refresh intervals, hook state, authentication, and logs as the dashboard, and stops cleanly on `SIGINT` or `SIGTERM`.
