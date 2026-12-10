@@ -49,7 +49,7 @@ Debug logs are enabled by default and write to the user cache directory unless `
 
 Configured authors are searched across included owners by default. Pass one or more `owner/repo` arguments to `prdash config include-author` to restrict that author to specific repositories.
 
-In the dashboard, press `/` and type to filter PRs by title, repository, number, or branch. Search is case-insensitive. Press `Enter` to keep the filter, or `Esc` to cancel editing. Press `Esc` again from the list to clear an active filter.
+In the dashboard, press `/` and type to filter PRs by title, repository, number, branch, or PR status. Search is case-insensitive. Try `draft`, `blocked`, `review required`, or `needs rebase`. Press `Enter` to keep the filter, or `Esc` to cancel editing. Press `Esc` again from the list to clear an active filter.
 
 ## Headless Watch Mode
 

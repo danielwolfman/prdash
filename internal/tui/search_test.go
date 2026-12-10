@@ -81,6 +81,46 @@ func TestSlashSearchFiltersAndKeepsDashboardActionsOnMatchingPRs(t *testing.T) {
 	}
 }
 
+func TestSlashSearchFiltersByPRStatus(t *testing.T) {
+	dashboard := sampleDashboard("ascii")
+	dashboard.Rows[0].PR.MergeStateStatus = ""
+	dashboard.Rows[0].PR.ReviewDecision = ""
+	dashboard.Rows[1].PR.MergeStateStatus = "BLOCKED"
+	dashboard.Rows[1].PR.ReviewDecision = "REVIEW_REQUIRED"
+	dashboard.Rows[1].PR.StackNeedsRebase = true
+
+	for _, tc := range []struct {
+		query string
+		pr    int
+	}{
+		{"draft", 12},
+		{"  bLoC", 99},
+		{"review_required", 99},
+		{"review required", 99},
+		{"needs rebase", 99},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			m := New(dashboard)
+			next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/" + tc.query)})
+			m = next.(Model)
+			if len(m.visible) != 1 || m.dashboard.Rows[m.visible[0].index].PR.Number != tc.pr {
+				t.Fatalf("expected only PR #%d for %q:\n%s", tc.pr, tc.query, m.View())
+			}
+		})
+	}
+
+	m := New(dashboard)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/blocked")})
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	unblocked := dashboard.Rows[1]
+	unblocked.PR.MergeStateStatus = "CLEAN"
+	m.applyLoadEvent(LoadEvent{Row: &unblocked})
+	if len(m.visible) != 0 {
+		t.Fatal("a PR should stop matching after its status changes")
+	}
+}
+
 func TestSearchUpdatesWithLiveRowsAndKeepsPartialStacksFramed(t *testing.T) {
 	dashboard := sampleDashboard("ascii")
 	first := dashboard.Rows[0]

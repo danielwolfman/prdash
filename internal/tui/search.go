@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/danielwolfman/prdash/internal/model"
 )
 
 type searchState struct {
@@ -76,7 +77,7 @@ func (m *Model) updateVisibleRows() {
 		if query != "" {
 			pr := row.PR
 			text := fmt.Sprintf("%s#%d %s %s %s", pr.RepoFullName, pr.Number, pr.Title, pr.BaseRefName, pr.HeadRefName)
-			if !strings.Contains(strings.ToLower(text), query) {
+			if !strings.Contains(strings.ToLower(text), query) && !matchesPRStatus(pr, query) {
 				continue
 			}
 		}
@@ -103,6 +104,15 @@ func (m *Model) updateVisibleRows() {
 	if len(visible) > 0 && !selectedVisible {
 		m.setSelection(visible[0].index, -1)
 	}
+}
+
+func matchesPRStatus(pr model.PullRequest, query string) bool {
+	for _, badge := range prBadges(pr) {
+		if strings.Contains(badge, query) || strings.Contains(strings.ReplaceAll(badge, "_", " "), query) {
+			return true
+		}
+	}
+	return pr.StackNeedsRebase && strings.Contains(needsRebaseLabel, query)
 }
 
 func (m Model) searchFooter() string {

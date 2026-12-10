@@ -12,6 +12,8 @@ import (
 	"github.com/danielwolfman/prdash/internal/model"
 )
 
+const needsRebaseLabel = "needs rebase"
+
 type Model struct {
 	dashboard  Dashboard
 	visible    []visibleRow
@@ -403,7 +405,7 @@ func (m Model) renderRow(index int, row Row) []string {
 	}
 	status += "  " + m.summary(model.SummarizeJobs(allJobs(row.Runs)), row.FetchError)
 	if row.PR.StackNeedsRebase {
-		status += " " + m.styles.waiting.Render("needs rebase")
+		status += " " + m.styles.waiting.Render(needsRebaseLabel)
 	}
 	if m.rowStale(row) {
 		status += " " + m.styles.stale.Render("stale")
@@ -521,19 +523,24 @@ func rowFullyGreen(row Row, summary model.CheckSummary) bool {
 		summary.Stale == 0
 }
 
-func (m Model) badges(row Row) string {
+func prBadges(pr model.PullRequest) []string {
 	var badges []string
-	if row.PR.IsDraft {
-		badges = append(badges, m.styles.badge.Render("draft"))
+	if pr.IsDraft {
+		badges = append(badges, "draft")
 	}
-	if row.PR.MergeStateStatus != "" {
-		badges = append(badges, m.styles.badge.Render(strings.ToLower(row.PR.MergeStateStatus)))
+	if pr.MergeStateStatus != "" {
+		badges = append(badges, strings.ToLower(pr.MergeStateStatus))
 	}
-	if row.PR.ReviewDecision != "" {
-		badges = append(badges, m.styles.badge.Render(strings.ToLower(row.PR.ReviewDecision)))
+	if pr.ReviewDecision != "" {
+		badges = append(badges, strings.ToLower(pr.ReviewDecision))
 	}
-	if len(badges) == 0 {
-		return ""
+	return badges
+}
+
+func (m Model) badges(row Row) string {
+	badges := prBadges(row.PR)
+	for i, badge := range badges {
+		badges[i] = m.styles.badge.Render(badge)
 	}
 	return strings.Join(badges, " ")
 }
